@@ -1,6 +1,6 @@
 
 import { NextResponse } from 'next/server'
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import { supabaseServer } from '@/lib/supabase/server'
 
 export async function GET(request: Request) {
@@ -91,7 +91,7 @@ export async function GET(request: Request) {
     const { data: purchase, error: purchaseError } =
       await supabaseServer
         .from('purchases')
-        .select('id, status')
+        .select('id, status, access_token_hash')
         .eq('payment_id', payment.id)
         .maybeSingle()
 
@@ -109,28 +109,52 @@ export async function GET(request: Request) {
       throw new Error('This purchase is not eligible for access.')
     }
 
-    // Generate a strong bearer token. Store only its hash.
-    const accessToken = randomBytes(32).toString('hex')
+        // Derive a stable access token for this purchase.
+    // The secret must remain private and must not change between deployments.
+    const tokenSecret = process.env.PURCHASE_ACCESS_TOKEN_SECRET
+
+    if (!tokenSecret || tokenSecret.length < 64) {
+      throw new Error('Purchase access token secret is missing or invalid.')
+    }
+
+    const accessToken = createHmac('sha256', tokenSecret)
+      .update(`purchase:${purchase.id}`)
+      .digest('hex')
+
     const accessTokenHash = createHash('sha256')
       .update(accessToken)
       .digest('hex')
 
-    const { data: updatedPurchase, error: updatePurchaseError } =
-      await supabaseServer
-        .from('purchases')
-        .update({
-          status: 'completed',
-          access_token_hash: accessTokenHash,
-        })
-        .eq('id', purchase.id)
-        .eq('payment_id', payment.id)
-        .select('id')
-        .maybeSingle()
+    // Repeated verification derives the same token for the same purchase.
+    // Store only its hash in the database.
+        let accessIsReady =
+      purchase.status === 'completed' &&
+      purchase.access_token_hash === accessTokenHash
 
-    if (updatePurchaseError) throw updatePurchaseError
+    if (!accessIsReady) {
+      const { data: updatedPurchase, error: updatePurchaseError } =
+        await supabaseServer
+          .from('purchases')
+          .update({
+            status: 'completed',
+            access_token_hash: accessTokenHash,
+          })
+          .eq('id', purchase.id)
+          .eq('payment_id', payment.id)
+          .select('id')
+          .maybeSingle()
 
-    if (!updatedPurchase) {
-      throw new Error('Could not issue purchase access.')
+      if (updatePurchaseError) throw updatePurchaseError
+
+      if (!updatedPurchase) {
+        throw new Error('Could not issue purchase access.')
+      }
+
+      accessIsReady = true
+    }
+
+    if (!accessIsReady) {
+      throw new Error('Purchase access could not be confirmed.')
     }
 
     const response = NextResponse.redirect(
