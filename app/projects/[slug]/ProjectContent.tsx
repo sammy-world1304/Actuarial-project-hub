@@ -1,3 +1,4 @@
+
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { supabase } from '../../../lib/supabase/client'
@@ -43,14 +44,75 @@ export default async function ProjectContent({
     .eq('id', project.sector_id)
     .maybeSingle()
 
-  const { data: resources, error: resourcesError } = await supabase
-    .from('resources')
-    .select(
-      'id, title, description, resource_type, external_url, preview_content'
-    )
+  // Get resources linked through the resource_projects junction table.
+  const { data: resourceLinks, error: linksError } = await supabase
+    .from('resource_projects')
+    .select('resource_id')
     .eq('project_id', project.id)
-    .eq('is_preview', true)
-    .order('created_at')
+
+  // Get resources linked directly through project_id.
+  const { data: directResources, error: directResourcesError } =
+    await supabase
+      .from('resources')
+      .select(
+        'id, title, description, resource_type, external_url, preview_content, created_at'
+      )
+      .eq('project_id', project.id)
+      .eq('is_preview', true)
+      .order('created_at', { ascending: true })
+
+  let linkedResources: typeof directResources = []
+
+  if (resourceLinks && resourceLinks.length > 0) {
+    const resourceIds = resourceLinks.map(
+      (link) => link.resource_id
+    )
+
+    const { data, error: linkedResourcesError } = await supabase
+      .from('resources')
+      .select(
+        'id, title, description, resource_type, external_url, preview_content, created_at'
+      )
+      .in('id', resourceIds)
+      .eq('is_preview', true)
+      .order('created_at', { ascending: true })
+
+    if (linkedResourcesError) {
+      console.error(
+        'Error fetching linked resources:',
+        linkedResourcesError
+      )
+    } else {
+      linkedResources = data || []
+    }
+  }
+
+  if (linksError) {
+    console.error('Error fetching resource relationships:', linksError)
+  }
+
+  if (directResourcesError) {
+    console.error('Error fetching direct resources:', directResourcesError)
+  }
+
+  // Combine both resource lists and remove duplicates.
+  const resourceMap = new Map()
+
+  for (const resource of directResources || []) {
+    resourceMap.set(resource.id, resource)
+  }
+
+  for (const resource of linkedResources || []) {
+    resourceMap.set(resource.id, resource)
+  }
+
+  const resources = Array.from(resourceMap.values()).sort(
+    (a, b) =>
+      new Date(a.created_at).getTime() -
+      new Date(b.created_at).getTime()
+  )
+
+  const resourcesError = linksError || directResourcesError
 
   return (
     <>
@@ -160,7 +222,7 @@ export default async function ProjectContent({
           <p className="mt-4 text-red-600">
             We couldn't load the previews. Please try again later.
           </p>
-        ) : resources && resources.length > 0 ? (
+        ) : resources.length > 0 ? (
           <div className="mt-5 space-y-4">
             {resources.map((resource) => (
               <article
