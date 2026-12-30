@@ -4,13 +4,8 @@ import { Suspense } from 'react'
 import { notFound } from 'next/navigation'
 import { supabase } from '../../../lib/supabase/client'
 
-export default async function SectorPage({
-  params,
-}: {
-  params: Promise<{ slug: string }>
-}) {
-  const { slug } = await params
-
+export const instant = false
+async function SectorContent({ slug }: { slug: string }) {
   const { data: sector, error: sectorError } = await supabase
     .from('sectors')
     .select('*')
@@ -46,7 +41,6 @@ export default async function SectorPage({
   return (
     <main className="min-h-screen bg-gray-50">
       <div className="mx-auto max-w-7xl px-6 py-12">
-
         <Link
           href="/sectors"
           className="mb-6 inline-block text-sm font-medium text-blue-700 hover:text-blue-900"
@@ -66,7 +60,6 @@ export default async function SectorPage({
           )}
         </div>
 
-        {/* Available Research Projects */}
         <section className="mb-12">
           <h2 className="mb-4 text-xl font-semibold text-gray-900">
             Available Research Projects
@@ -115,7 +108,6 @@ export default async function SectorPage({
           )}
         </section>
 
-        {/* Sector Resource Library */}
         <section className="mb-12">
           <div className="mb-5">
             <h2 className="text-xl font-semibold text-gray-900">
@@ -167,8 +159,27 @@ export default async function SectorPage({
             </div>
           )}
         </section>
-
       </div>
     </main>
+  )
+}
+
+export default async function SectorPage({
+  params,
+}: {
+  params: Promise<{ slug: string }>
+}) {
+  const { slug } = await params
+
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-screen bg-gray-50 p-12">
+          <p className="text-gray-600">Loading sector resources...</p>
+        </main>
+      }
+    >
+      <SectorContent slug={slug} />
+    </Suspense>
   )
 }
